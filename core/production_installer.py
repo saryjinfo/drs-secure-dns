@@ -304,7 +304,7 @@ def run_installation_transaction(
             journal,
         )
 
-        return execute_transaction_phases(
+        return execute_with_recovery(
             journal,
             operations,
         )
@@ -475,3 +475,80 @@ def build_installation_operations(
         "ACTIVATION": activate,
         "VERIFICATION": verify,
     }
+
+
+def execute_with_recovery(journal, operations):
+    """Coordinate installation and recovery under the caller's lock."""
+
+    from core.production_manifest import (
+        load_execution_state,
+        load_recovery_state,
+        record_recovery_state,
+    )
+
+    from core.production_rollback import (
+        load_recovery_context,
+        build_recovery_operations,
+        execute_recovery_plan,
+    )
+
+    if load_execution_state(journal) is not None:
+        raise RuntimeError(
+            "Existing transaction requires inspection"
+        )
+
+    try:
+        return execute_transaction_phases(
+            journal,
+            operations,
+        )
+
+    except BaseException as installation_error:
+        print(
+            "INSTALLATION FAILED:",
+            type(installation_error).__name__,
+        )
+
+        try:
+            state = load_execution_state(journal)
+
+            if state is None:
+                print("NO RECORDED INSTALLATION PHASE")
+
+            else:
+                record_recovery_state(journal, "STARTED")
+
+                context = load_recovery_context(journal)
+
+                recovery = build_recovery_operations(
+                    context
+                )
+
+                execute_recovery_plan(
+                    context["state"],
+                    recovery,
+                )
+
+                record_recovery_state(journal, "COMPLETED")
+
+                print("RECOVERY OPERATIONS COMPLETED")
+                print("TRANSACTION JOURNAL RETAINED")
+
+        except BaseException as recovery_error:
+            try:
+                current = load_recovery_state(journal)
+
+                if current == {"status": "STARTED"}:
+                    record_recovery_state(journal, "BLOCKED")
+
+            except Exception:
+                print("RECOVERY JOURNAL UPDATE FAILED")
+
+            print("AUTOMATIC RECOVERY: BLOCKED")
+            print("MANUAL RECOVERY REQUIRED")
+
+            raise RuntimeError(
+                "Installation failed and recovery is incomplete"
+            ) from recovery_error
+
+        raise

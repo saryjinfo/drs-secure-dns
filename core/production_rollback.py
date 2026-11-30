@@ -145,3 +145,188 @@ def execute_recovery_plan(state, operations):
         print(f"RECOVERY {name}: COMPLETED")
 
     return completed
+
+
+def load_recovery_context(journal):
+    """Load and validate persistent transaction metadata."""
+
+    from core.production_manifest import (
+        validate_journal,
+        load_system_manifest,
+        load_execution_state,
+        validate_recovery_targets,
+    )
+
+    journal = validate_journal(Path(journal))
+    state = load_execution_state(journal)
+
+    if state is None:
+        raise RuntimeError("Transaction state missing")
+
+    plan = phase_recovery_plan(state)
+
+    if not plan:
+        return {
+            "journal": journal,
+            "state": state,
+            "plan": [],
+            "manifest": None,
+            "targets": (),
+        }
+
+    payload = load_system_manifest(journal)
+    targets = validate_recovery_targets(payload)
+
+    original = payload["original_service_state"]
+    services = original["services"]
+
+    required = {
+        "named.service",
+        "named-resolvconf.service",
+        "apache2.service",
+    }
+
+    if set(services) != required:
+        raise RuntimeError("Incomplete original service state")
+
+    for unit in required:
+        if not {
+            "LoadState",
+            "ActiveState",
+            "UnitFileState",
+            "MainPID",
+        }.issubset(services[unit]):
+            raise RuntimeError("Incomplete unit metadata")
+
+    for unit in (
+        "named.service",
+        "named-resolvconf.service",
+    ):
+        if (
+            services[unit]["LoadState"] != "not-found"
+            or services[unit]["ActiveState"] != "inactive"
+            or services[unit]["MainPID"] != "0"
+            or services[unit]["UnitFileState"] != ""
+        ):
+            raise RuntimeError(
+                "Pre-existing DNS service requires manual review"
+            )
+
+    if services["apache2.service"]["ActiveState"] != "active":
+        raise RuntimeError("Unexpected original Apache state")
+
+    return {
+        "journal": journal,
+        "state": state,
+        "plan": plan,
+        "manifest": payload,
+        "targets": targets,
+    }
+
+
+def build_recovery_operations(context):
+    """Connect validated journal metadata to recovery operations."""
+
+    from core.production_services import (
+        capture_unit_state,
+        bind_recovery_plan,
+        run,
+    )
+
+    from core.production_manifest import (
+        validate_recovery_targets,
+    )
+
+    if not context["plan"]:
+        return {}
+
+    journal = context["journal"]
+    payload = context["manifest"]
+    targets = validate_recovery_targets(payload)
+
+    original = payload["original_service_state"]
+    original_bind = original["services"]["named.service"]
+
+    def inspect_bind():
+        current = capture_unit_state("named.service")
+        bind_recovery_plan(original_bind, current)
+
+    def inspect_packages():
+        policy = Path("/usr/sbin/policy-rc.d")
+
+        import os
+
+        if os.path.lexists(policy):
+            raise RuntimeError(
+                "Service policy requires manual inspection"
+            )
+
+        output = run("/usr/bin/dpkg", "--audit")
+
+        if output.strip():
+            raise RuntimeError(
+                "Incomplete package transaction"
+            )
+
+    def quarantine_bind():
+        recover_bind_service(original_bind)
+
+    def restore_configuration():
+        directory = journal / "configuration"
+
+        if not directory.is_dir():
+            raise RuntimeError(
+                "Configuration journal requires inspection"
+            )
+
+        rollback_configuration(
+            directory,
+            targets,
+            set(targets),
+        )
+
+    def restore_modules():
+        restore_apache_modules(
+            original["apache_modules"],
+            payload["expected_modules"],
+        )
+
+    def restore_certificates():
+        recover_certificate(
+            payload["certificate_manifest"]
+        )
+
+    def verify_quarantine():
+        import os
+
+        for unit in (
+            "named.service",
+            "named-resolvconf.service",
+        ):
+            current = capture_unit_state(unit)
+
+            if current["ActiveState"] != "inactive":
+                raise RuntimeError(
+                    "DNS service is not inactive"
+                )
+
+            mask = Path("/etc/systemd/system") / unit
+
+            if (
+                not mask.is_symlink()
+                or os.readlink(mask) != "/dev/null"
+            ):
+                raise RuntimeError(
+                    "DNS safety mask missing"
+                )
+
+    return {
+        "inspect_bind_state": inspect_bind,
+        "inspect_package_state": inspect_packages,
+        "quarantine_bind": quarantine_bind,
+        "restore_configuration": restore_configuration,
+        "restore_apache_modules": restore_modules,
+        "reload_apache": reload_apache,
+        "recover_certificates": restore_certificates,
+        "verify_bind_quarantine": verify_quarantine,
+    }

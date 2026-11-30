@@ -79,3 +79,91 @@ def transaction_lock(directory):
             os.close(fd)
 
         os.close(directory_fd)
+
+
+PRODUCTION_STATE = "/var/lib/drs-secure-dns"
+
+
+def production_lock():
+    """Global lock shared by installation and recovery."""
+
+    import os
+    import stat
+    from pathlib import Path
+
+    if os.geteuid() != 0:
+        raise RuntimeError("Root required")
+
+    directory = Path(PRODUCTION_STATE)
+
+    for parent in reversed(directory.parent.parents):
+        info = parent.lstat()
+
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != 0
+            or info.st_mode & 0o022
+        ):
+            raise RuntimeError("Unsafe production parent")
+
+    info = directory.parent.lstat()
+
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != 0
+        or info.st_mode & 0o022
+    ):
+        raise RuntimeError("Unsafe state parent")
+
+    try:
+        directory.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+
+    info = directory.lstat()
+
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != 0
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        raise RuntimeError("Unsafe production state directory")
+
+    return transaction_lock(directory)
+
+
+@__import__("contextlib").contextmanager
+def production_transaction(create=False):
+    """Provide a fixed journal under the global production lock."""
+
+    import os
+    import stat
+    from pathlib import Path
+
+    from core.production_transaction import sync_directory
+
+    if type(create) is not bool:
+        raise TypeError("Boolean create flag required")
+
+    if os.geteuid() != 0:
+        raise RuntimeError("Root required")
+
+    with production_lock():
+        base = Path(PRODUCTION_STATE)
+        journal = base / "transaction"
+
+        if create:
+            journal.mkdir(mode=0o700)
+            sync_directory(base)
+
+        info = journal.lstat()
+
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != 0
+            or info.st_gid != 0
+            or stat.S_IMODE(info.st_mode) != 0o700
+        ):
+            raise RuntimeError("Unsafe transaction directory")
+
+        yield journal

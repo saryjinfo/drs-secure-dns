@@ -266,3 +266,117 @@ def record_execution_state(directory, phase, status):
     )
 
     return current
+
+
+def validate_recovery_targets(payload):
+    """Validate recovery targets against fixed production policy."""
+
+    import re
+
+    raw = payload["configuration_targets"]
+
+    if not isinstance(raw, list) or len(raw) != 2:
+        raise RuntimeError("Invalid recovery target count")
+
+    if not all(type(item) is str for item in raw):
+        raise RuntimeError("Invalid recovery target type")
+
+    bind = "/etc/bind/named.conf.options"
+
+    if raw.count(bind) != 1:
+        raise RuntimeError("Missing BIND configuration target")
+
+    apache = next(item for item in raw if item != bind)
+
+    if not re.fullmatch(
+        r"/etc/apache2/sites-available/"
+        r"[A-Za-z0-9][A-Za-z0-9_.-]*\.conf",
+        apache,
+    ):
+        raise RuntimeError("Unauthorized Apache recovery target")
+
+    if payload["access_policy"] != "LOCAL_ONLY":
+        raise RuntimeError("Unexpected access policy")
+
+    if payload["package_recovery"] != "RETAIN_AND_QUARANTINE":
+        raise RuntimeError("Unexpected package recovery policy")
+
+    certificates = payload["certificate_manifest"]
+
+    if set(certificates) != {"fullchain.pem", "privkey.pem"}:
+        raise RuntimeError("Invalid certificate manifest")
+
+    for digest in certificates.values():
+        if not isinstance(digest, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", digest
+        ):
+            raise RuntimeError("Invalid certificate checksum")
+
+    original = set(
+        payload["original_service_state"]["apache_modules"]
+    )
+
+    expected = set(payload["expected_modules"])
+
+    if expected != original | PROXY_MODULES:
+        raise RuntimeError("Unexpected Apache module policy")
+
+    return (Path(bind), Path(apache))
+
+
+def load_recovery_state(directory):
+    directory = validate_journal(directory)
+
+    record = snapshot(
+        directory / "recovery-state.json"
+    )
+
+    if not record.exists:
+        return None
+
+    if record.mode != 0o600:
+        raise RuntimeError("Unsafe recovery journal")
+
+    state = json.loads(record.data)
+
+    if set(state) != {"status"}:
+        raise RuntimeError("Invalid recovery state")
+
+    if state["status"] not in {
+        "STARTED",
+        "COMPLETED",
+        "BLOCKED",
+    }:
+        raise RuntimeError("Unknown recovery status")
+
+    return state
+
+
+def record_recovery_state(directory, status):
+    directory = validate_journal(directory)
+
+    previous = load_recovery_state(directory)
+
+    transitions = {
+        None: {"STARTED"},
+        "STARTED": {"COMPLETED", "BLOCKED"},
+        "BLOCKED": set(),
+        "COMPLETED": set(),
+    }
+
+    old = previous["status"] if previous else None
+
+    if status not in transitions[old]:
+        raise RuntimeError("Invalid recovery transition")
+
+    current = {"status": status}
+
+    atomic_write(
+        directory / "recovery-state.json",
+        canonical(current),
+        0o600,
+        os.geteuid(),
+        os.getegid(),
+    )
+
+    return current

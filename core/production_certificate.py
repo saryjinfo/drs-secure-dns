@@ -288,6 +288,16 @@ def certificate_recovery_plan(expected, current):
     return sorted(current)
 
 
+
+def recovery_directory_allowed(uid, gid, mode, bind_gid):
+    """Accept only known initial deployment directory states."""
+
+    return uid == 0 and (
+        (mode == 0o700 and gid in {0, bind_gid})
+        or (mode == 0o750 and gid == bind_gid)
+    )
+
+
 def recover_certificate(expected):
     """Remove only verified copies from the managed TLS directory."""
 
@@ -324,10 +334,11 @@ def recover_certificate(expected):
     if not stat.S_ISDIR(info.st_mode):
         raise RuntimeError("Invalid TLS directory")
 
-    if (
-        info.st_uid != 0
-        or info.st_gid != gid
-        or stat.S_IMODE(info.st_mode) != 0o750
+    if not recovery_directory_allowed(
+        info.st_uid,
+        info.st_gid,
+        stat.S_IMODE(info.st_mode),
+        gid,
     ):
         raise RuntimeError("Unexpected TLS directory permissions")
 

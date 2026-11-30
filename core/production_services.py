@@ -349,12 +349,52 @@ def bind_recovery_plan(original, current):
     return operations
 
 
+
+def capture_unit_state(unit):
+    """Inspect one approved systemd unit independently."""
+
+    permitted = {
+        "named.service",
+        "named-resolvconf.service",
+        "apache2.service",
+    }
+
+    if unit not in permitted:
+        raise RuntimeError("Unauthorized systemd unit")
+
+    output = run(
+        "/usr/bin/systemctl",
+        "show",
+        unit,
+        "-p", "LoadState",
+        "-p", "ActiveState",
+        "-p", "UnitFileState",
+        "-p", "MainPID",
+    )
+
+    properties = dict(
+        line.split("=", 1)
+        for line in output.splitlines()
+        if "=" in line
+    )
+
+    required = {
+        "LoadState",
+        "ActiveState",
+        "UnitFileState",
+        "MainPID",
+    }
+
+    if not required.issubset(properties):
+        raise RuntimeError("Incomplete systemd unit state")
+
+    return properties
+
+
 def recover_bind_service(original):
     """Stop and quarantine newly installed BIND."""
 
-    current = capture_service_state()["services"][
-        "named.service"
-    ]
+    current = capture_unit_state("named.service")
 
     operations = bind_recovery_plan(
         original, current
@@ -367,9 +407,7 @@ def recover_bind_service(original):
             "named.service",
         )
 
-    current = capture_service_state()["services"][
-        "named.service"
-    ]
+    current = capture_unit_state("named.service")
 
     if current["ActiveState"] != "inactive":
         raise RuntimeError("BIND is not inactive")
