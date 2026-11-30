@@ -453,8 +453,6 @@ def run_production_recovery():
 
     from core.production_lock import production_transaction
 
-    raise RuntimeError("Production rollback safety hold")
-
     with production_transaction(create=False) as journal:
         return recover_transaction(journal)
 

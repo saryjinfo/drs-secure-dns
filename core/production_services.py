@@ -160,42 +160,10 @@ def reload_apache():
 def capture_service_state():
     """Capture service and Apache module state before installation."""
 
-    state = {}
-
-    for unit in (
-        "named.service",
-        "named-resolvconf.service",
-        "apache2.service",
-    ):
-        output = run(
-            "/usr/bin/systemctl",
-            "show",
-            unit,
-            "-p", "LoadState",
-            "-p", "ActiveState",
-            "-p", "UnitFileState",
-            "-p", "MainPID",
-        )
-
-        properties = dict(
-            line.split("=", 1)
-            for line in output.splitlines()
-            if "=" in line
-        )
-
-        required = {
-            "LoadState",
-            "ActiveState",
-            "UnitFileState",
-            "MainPID",
-        }
-
-        if not required.issubset(properties):
-            raise RuntimeError(
-                "Incomplete service state: " + unit
-            )
-
-        state[unit] = properties
+    state = {
+        unit: capture_unit_state(unit)
+        for unit in ("named.service", "named-resolvconf.service", "apache2.service")
+    }
 
     return {
         "services": state,
@@ -362,21 +330,23 @@ def capture_unit_state(unit):
     if unit not in permitted:
         raise RuntimeError("Unauthorized systemd unit")
 
-    output = run(
-        "/usr/bin/systemctl",
-        "show",
-        unit,
-        "-p", "LoadState",
-        "-p", "ActiveState",
-        "-p", "UnitFileState",
-        "-p", "MainPID",
+    if os.geteuid() != 0:
+        raise RuntimeError("Root required")
+    result = subprocess.run(
+        ["/usr/bin/systemctl", "show", unit,
+         "-p", "LoadState", "-p", "ActiveState",
+         "-p", "UnitFileState", "-p", "MainPID"],
+        capture_output=True, text=True, timeout=60, env=ENV,
     )
-
     properties = dict(
-        line.split("=", 1)
-        for line in output.splitlines()
+        line.split("=", 1) for line in result.stdout.splitlines()
         if "=" in line
     )
+    if properties.get("LoadState") == "not-found" and properties.get("ActiveState") == "inactive":
+        properties.setdefault("UnitFileState", "")
+        properties.setdefault("MainPID", "0")
+    elif result.returncode:
+        raise RuntimeError("systemctl inspection failed: " + unit)
 
     required = {
         "LoadState",

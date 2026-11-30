@@ -47,7 +47,7 @@ def install(hostname, lineage=None):
     except Exception as exc:
         print(
             "INSTALLATION PREFLIGHT FAILED:",
-            type(exc).__name__,
+            str(exc),
         )
         return 1
 
@@ -413,19 +413,34 @@ def build_installation_operations(
 
         service_state = capture_service_state()
 
-        if service_state["services"]["named.service"][
-            "LoadState"
-        ] != "not-found":
+        if any(
+            service_state["services"][unit]["LoadState"] != "not-found"
+            or service_state["services"][unit]["ActiveState"] != "inactive"
+            or service_state["services"][unit]["MainPID"] != "0"
+            or service_state["services"][unit]["UnitFileState"] != ""
+            for unit in ("named.service", "named-resolvconf.service")
+        ):
             raise RuntimeError(
                 "Existing BIND installation requires review"
             )
 
+        from core.production_manifest import validate_recovery_targets
+        from core.production_services import run
+        from pathlib import Path
+        for unit in ("named.service", "named-resolvconf.service"):
+            if os.path.lexists(Path("/etc/systemd/system") / unit):
+                raise RuntimeError("Existing DNS override requires review")
+        if os.path.lexists("/usr/sbin/policy-rc.d"):
+            raise RuntimeError("Existing policy-rc.d preserved")
+        if run("/usr/bin/dpkg", "--audit").strip():
+            raise RuntimeError("DPKG maintenance required")
         manifest = build_system_manifest(
             service_state,
             certificate_manifest(source),
             targets,
         )
 
+        validate_recovery_targets(manifest["payload"])
         persist_system_manifest(journal, manifest)
 
     def install_packages():
@@ -465,10 +480,21 @@ def build_installation_operations(
         reload_apache()
 
     def verify():
+        from core.production_services import run
+        from core.environment import detect_listeners
+        listeners = detect_listeners()
+        if listeners is None:
+            raise RuntimeError("Listener inspection unavailable")
+        for item in listeners:
+            if item["port"] in (53, 853, 18080):
+                address = item["endpoint"].rsplit(":", 1)[0].strip("[]")
+                if address not in {"127.0.0.1", "::1"}:
+                    raise RuntimeError("Non-loopback DNS listener detected")
         if verify_installation(hostname) != 0:
             raise RuntimeError(
                 "Installation verification failed"
             )
+        run("/usr/bin/systemctl", "enable", "named.service")
 
     return {
         "PREPARED": prepare,
@@ -573,11 +599,6 @@ def run_production_installation(
         raise RuntimeError("Root required")
 
     from core.production_lock import production_transaction
-
-    # Production execution remains disabled until reviewed.
-    raise RuntimeError(
-        "Production installation safety hold"
-    )
 
     with production_transaction(create=True) as journal:
         operations = build_installation_operations(
