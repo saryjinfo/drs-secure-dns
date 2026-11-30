@@ -155,3 +155,226 @@ def reload_apache():
     )
 
     print("APACHE SERVICE: ACTIVE")
+
+
+def capture_service_state():
+    """Capture service and Apache module state before installation."""
+
+    state = {}
+
+    for unit in (
+        "named.service",
+        "named-resolvconf.service",
+        "apache2.service",
+    ):
+        output = run(
+            "/usr/bin/systemctl",
+            "show",
+            unit,
+            "-p", "LoadState",
+            "-p", "ActiveState",
+            "-p", "UnitFileState",
+            "-p", "MainPID",
+        )
+
+        properties = dict(
+            line.split("=", 1)
+            for line in output.splitlines()
+            if "=" in line
+        )
+
+        required = {
+            "LoadState",
+            "ActiveState",
+            "UnitFileState",
+            "MainPID",
+        }
+
+        if not required.issubset(properties):
+            raise RuntimeError(
+                "Incomplete service state: " + unit
+            )
+
+        state[unit] = properties
+
+    return {
+        "services": state,
+        "apache_modules": sorted(apache_modules()),
+    }
+
+
+def persist_service_state(directory, state):
+    """Persist original service state in a private journal."""
+
+    import json
+    import stat
+
+    from core.production_transaction import atomic_write
+
+    directory = Path(directory)
+    info = directory.lstat()
+
+    if not stat.S_ISDIR(info.st_mode):
+        raise RuntimeError("Invalid journal directory")
+
+    if info.st_uid != os.geteuid():
+        raise RuntimeError("Unexpected journal owner")
+
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        raise RuntimeError("Unsafe journal permissions")
+
+    target = directory / "service-state.json"
+
+    if os.path.lexists(target):
+        raise RuntimeError("Service state already recorded")
+
+    payload = {
+        "schema_version": 1,
+        "original": state,
+    }
+
+    atomic_write(
+        target,
+        json.dumps(
+            payload,
+            sort_keys=True,
+            indent=2,
+        ).encode("utf-8"),
+        0o600,
+        os.geteuid(),
+        os.getegid(),
+    )
+
+    return target
+
+
+def module_recovery_plan(original, expected, current):
+    """Determine safe Apache module recovery operations."""
+
+    original = set(original)
+    expected = set(expected)
+    current = set(current)
+
+    permitted = {
+        "proxy_module",
+        "http2_module",
+        "proxy_http2_module",
+    }
+
+    if not original.issubset(expected):
+        raise RuntimeError("Original modules missing")
+
+    additions = expected - original
+
+    if not additions.issubset(permitted):
+        raise RuntimeError("Unexpected module additions")
+
+    if not original.issubset(current):
+        raise RuntimeError("Original module state changed")
+
+    if not current.issubset(expected):
+        raise RuntimeError("External module changes detected")
+
+    order = (
+        ("proxy_http2_module", "proxy_http2"),
+        ("http2_module", "http2"),
+        ("proxy_module", "proxy"),
+    )
+
+    return [
+        name for module, name in order
+        if module in additions and module in current
+    ]
+
+
+def restore_apache_modules(original, expected):
+    """Restore only explicitly recorded module additions."""
+
+    current = apache_modules()
+
+    operations = module_recovery_plan(
+        original,
+        expected,
+        current,
+    )
+
+    for module in operations:
+        run("/usr/sbin/a2dismod", module)
+
+    if apache_modules() != set(original):
+        raise RuntimeError("Apache module recovery incomplete")
+
+    validate_apache()
+
+    return "APACHE_MODULES_RESTORED"
+
+
+def bind_recovery_plan(original, current):
+    """Recovery plan for a fresh BIND installation."""
+
+    if original["ActiveState"] != "inactive":
+        raise RuntimeError(
+            "Pre-existing BIND service must be preserved"
+        )
+
+    if original["LoadState"] != "not-found":
+        raise RuntimeError(
+            "Pre-existing BIND unit requires review"
+        )
+
+    if current["ActiveState"] not in (
+        "active", "inactive", "failed"
+    ):
+        raise RuntimeError(
+            "Unexpected BIND service state"
+        )
+
+    operations = []
+
+    if current["ActiveState"] in ("active", "failed"):
+        operations.append("stop")
+
+    if current["UnitFileState"] == "enabled":
+        operations.append("disable")
+    elif current["UnitFileState"] not in (
+        "", "disabled", "masked"
+    ):
+        raise RuntimeError(
+            "Unexpected BIND unit configuration"
+        )
+
+    if current["UnitFileState"] != "masked":
+        operations.append("mask")
+
+    return operations
+
+
+def recover_bind_service(original):
+    """Stop and quarantine newly installed BIND."""
+
+    current = capture_service_state()["services"][
+        "named.service"
+    ]
+
+    operations = bind_recovery_plan(
+        original, current
+    )
+
+    for operation in operations:
+        run(
+            "/usr/bin/systemctl",
+            operation,
+            "named.service",
+        )
+
+    current = capture_service_state()["services"][
+        "named.service"
+    ]
+
+    if current["ActiveState"] != "inactive":
+        raise RuntimeError("BIND is not inactive")
+
+    if current["UnitFileState"] != "masked":
+        raise RuntimeError("BIND safety mask missing")
+
+    return "BIND_QUARANTINED"
