@@ -1,173 +1,119 @@
-# DRS Secure DNS — DoH, DoT, SNI & DNSSEC for Linux
+# DRS Secure DNS
 
-![Release](https://img.shields.io/badge/release-v0.7.0--alpha.1-blue)
+![Release](https://img.shields.io/badge/release-v0.8.0--beta.1-blue)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
-![Status](https://img.shields.io/badge/status-development-orange)
+![Status](https://img.shields.io/badge/status-beta-orange)
 
 **Security by Design. Production First.**
 
-A security-focused Linux DNS framework for encrypted
-DNS transports, Apache SNI integration, recursive
-DNSSEC validation and controlled installation planning.
+A security-focused Linux DNS framework providing
+encrypted DNS transports, recursive DNSSEC validation,
+Apache integration and controlled installation.
 
 ## Features
 
 - DNS over HTTPS (DoH)
 - DNS over TLS (DoT)
-- Apache SNI integration
-- TLS 1.3 and HTTP/2
 - Recursive DNSSEC validation
-- IPv4 and IPv6 transport
-- Restricted DNS client access
+- IPv4 and IPv6
+- Apache SNI and HTTP/2 backend integration
 - TLS certificate and key validation
-- Platform-aware configuration planning
-- Deterministic transaction manifests
+- Restricted localhost DNS access
+- Transaction-based installation
+- Persistent recovery journal
+- Explicit administrator authorization
 
 ## Platform Support
 
-| Distribution | Runtime baseline |
+| Platform | Support |
 |---|---|
-| AlmaLinux 10.2 | Verified |
-| Debian 13.7 | Verified |
-| AlmaLinux 9 | Planned validation |
-| Debian 12 | Planned validation |
-| Kali Linux | Planned validation |
+| Debian 13 | Experimental installer |
+| Debian 13.7 | DNS runtime verified |
+| AlmaLinux 10.2 | Previous runtime baseline |
+| Other Linux distributions | Planned |
 
-## Validation Results
+## Installation
 
-| Test category | Result |
-|---|---:|
-| Public test suite | 485 |
-| Passed | 474 |
-| Skipped | 11 |
-| Failures | 0 |
-| Original runtime verification | 94/94 |
-| Original privileged regression | 894/894 |
+The experimental installer requires:
 
-Runtime results refer to the original development
-baseline. Privileged verification of the adapted
-public source is pending.
+- Debian 13
+- Root privileges
+- Existing Apache HTTPS VirtualHost
+- Valid Let's Encrypt certificate
+- No existing BIND installation
+- Available DNS listener ports
 
-## Getting Started
+From the repository directory, run:
 
-Run the regression suite as an ordinary user:
+    sudo python3 -B drs-secure-dns.py --install
 
-    python3 -B -m unittest discover -s tests -v
+Enter your DNS hostname and confirm with INSTALL.
 
-Launch the interactive configuration planner:
+The installer is experimental and has not yet been
+validated through a complete fresh installation.
+Use an isolated test environment.
 
-    python3 -B drs-secure-dns.py
+## Commands
 
-The planner does not authorize production installation.
+    python3 -B drs-secure-dns.py --plan
+    python3 -B drs-secure-dns.py --status
+    python3 -B drs-secure-dns.py --version
+
+Verify an existing DNS installation:
+
+    python3 -B drs-secure-dns.py \
+        --verify --hostname dns.example.test
+
+Experimental recovery command:
+
+    sudo python3 -B drs-secure-dns.py --rollback
+
+Rollback retains newly installed packages.
+
+## Runtime Verification
+
+Verified on an existing Debian 13.7 deployment:
+
+| Check | Result |
+|---|---|
+| DNS IPv4 | PASS |
+| DNS IPv6 | PASS |
+| DoT IPv4 | PASS |
+| DoT IPv6 | PASS |
+| DoH backend | PASS |
+| DoH HTTPS | PASS |
+
+Total: 6/6 successful checks.
 
 ## Security Principles
 
-- No automatic production activation.
-- No unrestricted recursive DNS access.
-- No global firewall flush.
+- Localhost-only DNS access.
+- Preserve the existing system resolver.
+- No automatic firewall modifications.
 - No disabling AppArmor or SELinux.
+- Explicit authorization for installation.
 - No private deployment data in the repository.
-- Explicit authorization for installation changes.
 
-## Release Status
+## Known Limitations
 
-**v0.7.0-alpha.1 — Development Release**
+- Fresh automated installation is not yet verified.
+- Production rollback remains unverified.
+- Automatic certificate renewal is not implemented.
+- Existing BIND installations are not supported
+  by the experimental installer.
+- Not recommended for unattended production deployment.
 
-Not ready for production deployment.
+## Documentation
 
-Production installation, firewall automation,
-certificate deployment and rollback remain unfinished.
+- [Architecture](docs/ARCHITECTURE.md)
+- [Installation](docs/INSTALLATION.md)
+- [Security Model](docs/SECURITY-MODEL.md)
+- [Security Policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
 
 ## License
 
 Apache License, Version 2.0.
 
 See [LICENSE](LICENSE).
-
-## CLI Verification
-
-The following commands can be used to verify an
-independently configured DNS deployment.
-
-Replace dns.example.test and 192.0.2.10 with
-your own DNS hostname and server address.
-
-### BIND configuration
-
-    sudo named-checkconf
-
-### DNSSEC validation
-
-    dig @127.0.0.1 se. DNSKEY +dnssec
-    dig @127.0.0.1 www.dnssec-failed.org A +dnssec
-
-Expected results:
-
-- Valid DNSSEC response: NOERROR with AD flag.
-- Invalid DNSSEC response: SERVFAIL.
-
-### DNS over TLS (DoT)
-
-    kdig @192.0.2.10 +tls +tls-ca \
-        +tls-hostname=dns.example.test example.org A
-
-### DNS over HTTPS (DoH)
-
-    kdig @192.0.2.10 +https=/dns-query \
-        +tls-ca +tls-hostname=dns.example.test \
-        example.org A
-
-### TLS 1.3 and SNI
-
-    openssl s_client \
-        -connect 192.0.2.10:443 \
-        -servername dns.example.test \
-        -verify_hostname dns.example.test \
-        -verify_return_error \
-        -tls1_3 -alpn h2 </dev/null
-
-### Listening ports
-
-    sudo ss -lntup
-
-### Service status
-
-Debian:
-
-    systemctl status named apache2 --no-pager
-
-AlmaLinux:
-
-    systemctl status named httpd --no-pager
-
-### Troubleshooting
-
-    sudo journalctl -u named -n 50 --no-pager
-
-These commands require the corresponding DNS client
-utilities and a configured DNS service.
-
-The kdig build must support TLS and HTTPS.
-
-This release provides configuration planning and
-sandbox verification, not automatic production
-installation.
-
-## Documentation
-
-- [Architecture](docs/ARCHITECTURE.md)
-- [Installation and Usage](docs/INSTALLATION.md)
-- [Security Model](docs/SECURITY-MODEL.md)
-- [Test Results](docs/TEST-RESULTS.md)
-- [Security Policy](SECURITY.md)
-- [Changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md)
-
-## Continuous Integration
-
-GitHub Actions runs the non-root regression
-suite on Python 3.12 and 3.13.
-
-Privileged runtime verification is performed
-separately in controlled Linux test environments.
