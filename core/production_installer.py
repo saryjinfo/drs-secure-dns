@@ -261,48 +261,177 @@ def execute_installation(
     environment,
     journal,
 ):
-    """Integrated installation sequence under development."""
-
-    from pathlib import Path
-
-    from core.production_lock import transaction_lock
-    from core.production_transaction import snapshot
-    from core.production_packages import execute_packages
-    from core.production_certificate import deploy_certificate
-    from core.production_services import (
-        mask_bind,
-        enable_proxy,
-    )
-    from core.production_execution import execute_and_activate
+    """Production installation transaction entry point."""
 
     if os.geteuid() != 0:
         raise RuntimeError("Root required")
 
-    # Mandatory hold until complete system recovery exists.
     raise RuntimeError(
-        "Production execution requires integrated system rollback"
+        "Production execution blocked pending recovery validation"
     )
+
+
+def run_installation_transaction(
+    system,
+    hostname,
+    source,
+    candidates,
+    packages,
+    environment,
+    journal,
+):
+    """Run the integrated transaction under an exclusive lock."""
+
+    if os.geteuid() == 0:
+        raise RuntimeError(
+            "Production transaction blocked pending recovery validation"
+        )
+
+    from pathlib import Path
+    from core.production_lock import transaction_lock
+    from core.production_manifest import validate_journal
+
+    journal = validate_journal(Path(journal))
+
+    with transaction_lock(journal):
+        operations = build_installation_operations(
+            system,
+            hostname,
+            source,
+            candidates,
+            packages,
+            environment,
+            journal,
+        )
+
+        return execute_transaction_phases(
+            journal,
+            operations,
+        )
+
+
+def execute_transaction_phases(journal, operations):
+    """Execute installation phases with persistent state tracking."""
+
+    from core.production_manifest import (
+        EXECUTION_PHASES,
+        load_execution_state,
+        record_execution_state,
+    )
+
+    phases = EXECUTION_PHASES[:-1]
+
+    if set(operations) != set(phases):
+        raise RuntimeError("Incomplete installation operations")
+
+    if not all(callable(operations[p]) for p in phases):
+        raise RuntimeError("Invalid installation operation")
+
+    if load_execution_state(journal) is not None:
+        raise RuntimeError(
+            "Existing transaction requires recovery"
+        )
+
+    for phase in phases:
+        record_execution_state(
+            journal, phase, "STARTED"
+        )
+
+        operations[phase]()
+
+        record_execution_state(
+            journal, phase, "COMPLETED"
+        )
+
+        print(f"PHASE {phase}: COMPLETED")
+
+    record_execution_state(
+        journal, "COMMITTED", "STARTED"
+    )
+
+    record_execution_state(
+        journal, "COMMITTED", "COMPLETED"
+    )
+
+    return "TRANSACTION_COMMITTED"
+
+
+def build_installation_operations(
+    system,
+    hostname,
+    source,
+    candidates,
+    packages,
+    environment,
+    journal,
+):
+    """Connect production operations to the transaction engine."""
+
+    from pathlib import Path
+
+    from core.production_transaction import snapshot
+
+    from core.production_manifest import (
+        certificate_manifest,
+        build_system_manifest,
+        persist_system_manifest,
+    )
+
+    from core.production_services import (
+        capture_service_state,
+        mask_bind,
+        enable_proxy,
+        validate_bind,
+        validate_apache,
+        start_bind,
+        reload_apache,
+    )
+
+    from core.production_packages import execute_packages
+    from core.production_certificate import deploy_certificate
+    from core.production_execution import execute_configuration
+    from core.installation_verify import verify_installation
 
     journal = Path(journal)
 
-    with transaction_lock(journal):
+    bind_target = Path("/etc/bind/named.conf.options")
+    apache_target = environment["apache_target"]
+
+    targets = {bind_target, apache_target}
+
+    def prepare():
         if preflight_production(hostname) != environment:
             raise RuntimeError("Production environment changed")
 
         if prepare_packages(system) != packages:
             raise RuntimeError("Package transaction changed")
 
-        mask_bind()
+        service_state = capture_service_state()
 
-        execute_packages(system, packages)
+        if service_state["services"]["named.service"][
+            "LoadState"
+        ] != "not-found":
+            raise RuntimeError(
+                "Existing BIND installation requires review"
+            )
 
-        deploy_certificate(source)
-
-        bind_target = Path(
-            "/etc/bind/named.conf.options"
+        manifest = build_system_manifest(
+            service_state,
+            certificate_manifest(source),
+            targets,
         )
 
-        apache_target = environment["apache_target"]
+        persist_system_manifest(journal, manifest)
+
+    def install_packages():
+        execute_packages(system, packages)
+
+    def install_certificates():
+        deploy_certificate(source)
+
+    def configure():
+        config_journal = journal / "configuration"
+        config_journal.mkdir(mode=0o700)
 
         changes = [
             (
@@ -315,16 +444,34 @@ def execute_installation(
             ),
         ]
 
-        enable_proxy()
+        def validate():
+            validate_bind()
+            validate_apache()
 
-        config_journal = journal / "configuration"
-        config_journal.mkdir(mode=0o700)
-
-        execute_and_activate(
+        execute_configuration(
             config_journal,
             changes,
-            {bind_target, apache_target},
-            hostname,
+            targets,
+            validate,
         )
 
-    return 0
+    def activate():
+        start_bind()
+        reload_apache()
+
+    def verify():
+        if verify_installation(hostname) != 0:
+            raise RuntimeError(
+                "Installation verification failed"
+            )
+
+    return {
+        "PREPARED": prepare,
+        "BIND_MASK": mask_bind,
+        "PACKAGES": install_packages,
+        "CERTIFICATES": install_certificates,
+        "APACHE_MODULES": enable_proxy,
+        "CONFIGURATION": configure,
+        "ACTIVATION": activate,
+        "VERIFICATION": verify,
+    }

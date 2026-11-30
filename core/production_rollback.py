@@ -59,3 +59,89 @@ def rollback_system(
         print("BIND QUARANTINED")
 
         return "SYSTEM_RECOVERY_COMPLETE"
+
+
+def phase_recovery_plan(state):
+    """Determine recovery requirements from persistent execution state."""
+
+    from core.production_manifest import EXECUTION_PHASES
+
+    if state is None:
+        return []
+
+    phase = state["phase"]
+    status = state["status"]
+
+    if phase not in EXECUTION_PHASES:
+        raise RuntimeError("Unknown transaction phase")
+
+    if status not in {"STARTED", "COMPLETED"}:
+        raise RuntimeError("Unknown transaction status")
+
+    index = EXECUTION_PHASES.index(phase)
+
+    def reached(name):
+        return index >= EXECUTION_PHASES.index(name)
+
+    operations = []
+
+    if reached("BIND_MASK"):
+        operations.append("inspect_bind_state")
+
+    if reached("PACKAGES"):
+        operations.append("inspect_package_state")
+
+    if reached("ACTIVATION"):
+        operations.append("quarantine_bind")
+
+    if reached("CONFIGURATION"):
+        operations.append("restore_configuration")
+
+    if reached("APACHE_MODULES"):
+        operations.append("restore_apache_modules")
+
+    if reached("ACTIVATION"):
+        operations.append("reload_apache")
+
+    if reached("CERTIFICATES"):
+        operations.append("recover_certificates")
+
+    if reached("BIND_MASK"):
+        operations.append("verify_bind_quarantine")
+
+    return operations
+
+
+def execute_recovery_plan(state, operations):
+    """Execute only the recovery operations required by the journal."""
+
+    plan = phase_recovery_plan(state)
+
+    missing = [
+        name for name in plan
+        if not callable(operations.get(name))
+    ]
+
+    if missing:
+        raise RuntimeError(
+            "Missing recovery operations: "
+            + ", ".join(missing)
+        )
+
+    completed = []
+
+    for name in plan:
+        print(f"RECOVERY {name}: STARTED")
+
+        try:
+            operations[name]()
+        except Exception as exc:
+            raise RuntimeError(
+                f"Recovery blocked at {name}"
+            ) from exc
+
+        completed.append(name)
+
+        print(f"RECOVERY {name}: COMPLETED")
+
+    return completed

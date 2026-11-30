@@ -153,7 +153,7 @@ def execute_packages(system, prepared):
 
     try:
         with os.fdopen(fd, "w") as stream:
-            stream.write("#!/bin/sh\\nexit 101\\n")
+            stream.write("#!/bin/sh\nexit 101\n")
             stream.flush()
             os.fsync(stream.fileno())
 
