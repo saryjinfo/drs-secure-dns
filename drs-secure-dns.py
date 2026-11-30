@@ -107,7 +107,17 @@ def main(argv=None):
         help="DNS hostname for verification",
     )
 
+    parser.add_argument(
+        "--lineage",
+        help="Existing Let's Encrypt certificate lineage",
+    )
+
     args = parser.parse_args(argv)
+
+    if args.install:
+        from core.production_installer import install
+        return install(args.hostname, args.lineage)
+
 
     if args.verify:
         if not args.hostname:

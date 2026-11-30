@@ -115,3 +115,154 @@ def verify_source_identity(source):
         raise RuntimeError("Private key source changed")
 
     return True
+
+
+def read_verified_source(path, expected_identity):
+    """Read an approved source through a file descriptor."""
+
+    import os
+    import stat
+
+    fd = os.open(
+        path,
+        os.O_RDONLY
+        | os.O_NOFOLLOW
+        | os.O_NONBLOCK
+        | os.O_CLOEXEC,
+    )
+
+    def identity(info):
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_uid,
+            info.st_gid,
+            info.st_mode,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeError("Invalid source file")
+
+        if info.st_uid != 0:
+            raise RuntimeError("Unexpected source owner")
+
+        if info.st_nlink != 1:
+            raise RuntimeError("Unexpected source links")
+
+        if info.st_mode & 0o022:
+            raise RuntimeError("Unsafe source permissions")
+
+        if identity(info) != expected_identity:
+            raise RuntimeError("Source identity mismatch")
+
+        if not 1 <= info.st_size <= 1024 * 1024:
+            raise RuntimeError("Invalid source size")
+
+        data = stream.read(1024 * 1024 + 1)
+
+        if len(data) != info.st_size:
+            raise RuntimeError("Incomplete source read")
+
+        if identity(os.fstat(stream.fileno())) != expected_identity:
+            raise RuntimeError("Source changed during read")
+
+    return data
+
+
+def deploy_certificate(source):
+    """Deploy an initial certificate pair for Debian BIND."""
+
+    import grp
+    import os
+    import stat
+
+    from core.production_transaction import (
+        atomic_write,
+        sync_directory,
+    )
+
+    if os.geteuid() != 0:
+        raise RuntimeError("Root required")
+
+    destination = Path("/etc/bind/drs-tls")
+    parent = destination.parent
+
+    for directory in (Path("/etc"), parent):
+        info = directory.lstat()
+
+        if not stat.S_ISDIR(info.st_mode):
+            raise RuntimeError("Invalid destination parent")
+
+        if info.st_uid != 0 or info.st_mode & 0o022:
+            raise RuntimeError("Unsafe destination parent")
+
+    if os.path.lexists(destination):
+        raise RuntimeError(
+            "Existing TLS directory requires review"
+        )
+
+    gid = grp.getgrnam("bind").gr_gid
+
+    verify_source_identity(source)
+
+    certificate = read_verified_source(
+        source.certificate,
+        source.certificate_identity,
+    )
+
+    private_key = read_verified_source(
+        source.private_key,
+        source.private_key_identity,
+    )
+
+    verify_source_identity(source)
+
+    destination.mkdir(mode=0o700)
+
+    cert_path = destination / "fullchain.pem"
+    key_path = destination / "privkey.pem"
+
+    try:
+        atomic_write(
+            cert_path,
+            certificate,
+            0o640,
+            0,
+            gid,
+        )
+
+        atomic_write(
+            key_path,
+            private_key,
+            0o640,
+            0,
+            gid,
+        )
+
+        if read_metadata(cert_path)["sha256"] != source.fingerprint:
+            raise RuntimeError("Deployed fingerprint mismatch")
+
+        if not public_keys_match(cert_path, key_path):
+            raise RuntimeError("Deployed key mismatch")
+
+        os.chown(destination, 0, gid)
+        os.chmod(destination, 0o750)
+
+        sync_directory(destination)
+        sync_directory(parent)
+
+    except BaseException:
+        for path in (cert_path, key_path):
+            path.unlink(missing_ok=True)
+
+        destination.rmdir()
+        sync_directory(parent)
+        raise
+
+    return "CERTIFICATE_DEPLOYED"
