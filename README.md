@@ -1,6 +1,6 @@
 # DRS Secure DNS
 
-![Release](https://img.shields.io/badge/release-v0.8.0--beta.1-blue)
+![Release](https://img.shields.io/badge/release-v0.8.0--beta.2-blue)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
 ![Status](https://img.shields.io/badge/status-beta-orange)
@@ -41,7 +41,7 @@ The experimental installer requires:
 - Root privileges
 - Existing Apache HTTPS VirtualHost
 - Valid Let's Encrypt certificate
-- No existing BIND installation
+- No conflicting BIND installation
 - Available DNS listener ports
 
 From the repository directory, run:
@@ -100,8 +100,9 @@ Total: 6/6 successful checks.
 - Fresh automated installation is not yet verified.
 - Production rollback remains unverified.
 - Automatic certificate renewal is not implemented.
-- Existing BIND installations are not supported
-  by the experimental installer.
+- Existing functional BIND deployments are verified
+  without reinstallation.
+- Automatic repair of incomplete deployments is not supported.
 - Not recommended for unattended production deployment.
 
 ## Documentation

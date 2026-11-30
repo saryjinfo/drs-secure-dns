@@ -9,7 +9,7 @@ from core.environment import report_environment
 
 from core.planner import create_plan
 
-VERSION = "0.8.0-beta.1"
+VERSION = "0.8.0-beta.2"
 
 
 def interactive_plan():

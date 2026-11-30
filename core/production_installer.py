@@ -42,6 +42,30 @@ def install(hostname, lineage=None):
 
         candidates = build_candidates(hostname)
         packages = prepare_packages(system)
+        from core.production_services import capture_unit_state
+
+        bind_state = capture_unit_state("named.service")
+
+        if bind_state["ActiveState"] == "active":
+            from core.installation_verify import verify_installation
+
+            print("BIND: ALREADY INSTALLED")
+            print("Existing DNS deployment detected")
+            print("Checking existing DNS functionality")
+
+            result = verify_installation(hostname)
+
+            if result == 0:
+                print("DNSSEC: VERIFIED")
+                print("DoT: VERIFIED")
+                print("DoH: VERIFIED")
+                print("INSTALLATION ALREADY COMPLETE")
+                print("NO SYSTEM CHANGES")
+                return 0
+
+            print("Existing configuration requires adjustment")
+            return 1
+
         environment = preflight_production(hostname)
 
     except Exception as exc:
