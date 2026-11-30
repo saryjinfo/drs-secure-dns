@@ -416,3 +416,48 @@ def recover_bind_service(original):
         raise RuntimeError("BIND safety mask missing")
 
     return "BIND_QUARANTINED"
+
+
+def recover_bind_units(original):
+    """Quarantine both DNS units from a fresh installation."""
+
+    units = (
+        "named.service",
+        "named-resolvconf.service",
+    )
+
+    plans = {}
+
+    # Validate both original and current states before mutation.
+    for unit in units:
+        plans[unit] = bind_recovery_plan(
+            original[unit],
+            capture_unit_state(unit),
+        )
+
+    for unit in units:
+        for operation in plans[unit]:
+            run(
+                "/usr/bin/systemctl",
+                operation,
+                unit,
+            )
+
+    for unit in units:
+        current = capture_unit_state(unit)
+
+        if current["ActiveState"] != "inactive":
+            raise RuntimeError("DNS unit remains active")
+
+        if current["UnitFileState"] != "masked":
+            raise RuntimeError("DNS unit mask missing")
+
+        mask = Path("/etc/systemd/system") / unit
+
+        if (
+            not mask.is_symlink()
+            or os.readlink(mask) != "/dev/null"
+        ):
+            raise RuntimeError("Invalid DNS safety mask")
+
+    return "BOTH_BIND_UNITS_QUARANTINED"

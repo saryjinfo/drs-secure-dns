@@ -77,6 +77,17 @@ def execute_configuration(
 
         sync_directory(directory)
 
+        from core.production_transaction import atomic_write
+        import os
+
+        atomic_write(
+            directory / "configuration-ready",
+            b"READY\n",
+            0o600,
+            os.geteuid(),
+            os.getegid(),
+        )
+
         try:
             for original, expected in prepared:
                 result = apply(

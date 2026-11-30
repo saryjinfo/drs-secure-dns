@@ -552,3 +552,40 @@ def execute_with_recovery(journal, operations):
             ) from recovery_error
 
         raise
+
+
+def run_production_installation(
+    system,
+    hostname,
+    source,
+    candidates,
+    packages,
+    environment,
+):
+    """Fixed production transaction entry point."""
+
+    if os.geteuid() != 0:
+        raise RuntimeError("Root required")
+
+    from core.production_lock import production_transaction
+
+    # Production execution remains disabled until reviewed.
+    raise RuntimeError(
+        "Production installation safety hold"
+    )
+
+    with production_transaction(create=True) as journal:
+        operations = build_installation_operations(
+            system,
+            hostname,
+            source,
+            candidates,
+            packages,
+            environment,
+            journal,
+        )
+
+        return execute_with_recovery(
+            journal,
+            operations,
+        )

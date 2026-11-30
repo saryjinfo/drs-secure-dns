@@ -88,11 +88,11 @@ def phase_recovery_plan(state):
     if reached("BIND_MASK"):
         operations.append("inspect_bind_state")
 
+    if reached("BIND_MASK"):
+        operations.append("quarantine_bind")
+
     if reached("PACKAGES"):
         operations.append("inspect_package_state")
-
-    if reached("ACTIVATION"):
-        operations.append("quarantine_bind")
 
     if reached("CONFIGURATION"):
         operations.append("restore_configuration")
@@ -230,6 +230,7 @@ def build_recovery_operations(context):
     from core.production_services import (
         capture_unit_state,
         bind_recovery_plan,
+        recover_bind_units,
         run,
     )
 
@@ -269,15 +270,46 @@ def build_recovery_operations(context):
             )
 
     def quarantine_bind():
-        recover_bind_service(original_bind)
+        recover_bind_units(original["services"])
 
     def restore_configuration():
         directory = journal / "configuration"
 
-        if not directory.is_dir():
-            raise RuntimeError(
-                "Configuration journal requires inspection"
-            )
+        from core.production_transaction import snapshot
+        from core.production_manifest import validate_journal
+
+        import os
+
+        state = context["state"]
+
+        interrupted = state == {
+            "phase": "CONFIGURATION",
+            "status": "STARTED",
+        }
+
+        if not os.path.lexists(directory):
+            if interrupted:
+                print("CONFIGURATION NOT STARTED")
+                return
+
+            raise RuntimeError("Configuration journal missing")
+
+        validate_journal(directory)
+
+        marker = snapshot(
+            directory / "configuration-ready"
+        )
+
+        if not marker.exists:
+            if interrupted:
+                print("CONFIGURATION BACKUP INCOMPLETE")
+                print("NO CONFIGURATION WRITES EXPECTED")
+                return
+
+            raise RuntimeError("Configuration marker missing")
+
+        if marker.mode != 0o600 or marker.data != b"READY\n":
+            raise RuntimeError("Invalid configuration marker")
 
         rollback_configuration(
             directory,
