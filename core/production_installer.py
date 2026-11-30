@@ -100,10 +100,34 @@ def install(hostname, lineage=None):
     print("FIREWALL: PRESERVE")
     print("EXISTING WEBSITES: PRESERVE")
 
-    print("Production execution: NOT IMPLEMENTED")
-    print("NO SYSTEM CHANGES")
+    if not confirm_installation():
+        print("Installation cancelled")
+        return 2
 
-    return 3
+    try:
+        result = run_production_installation(
+            system,
+            hostname,
+            source,
+            candidates,
+            packages,
+            environment,
+        )
+
+    except Exception as exc:
+        print(
+            "INSTALLATION BLOCKED OR FAILED:",
+            str(exc),
+            file=sys.stderr,
+        )
+        return 1
+
+    if result != "TRANSACTION_COMMITTED":
+        print("Installation not committed", file=sys.stderr)
+        return 1
+
+    print("INSTALLATION COMMITTED")
+    return 0
 
 
 def preflight_production(hostname):
@@ -250,25 +274,6 @@ def confirm_installation():
         return False
 
     return answer.strip() == "INSTALL"
-
-
-def execute_installation(
-    system,
-    hostname,
-    source,
-    candidates,
-    packages,
-    environment,
-    journal,
-):
-    """Production installation transaction entry point."""
-
-    if os.geteuid() != 0:
-        raise RuntimeError("Root required")
-
-    raise RuntimeError(
-        "Production execution blocked pending recovery validation"
-    )
 
 
 def run_installation_transaction(

@@ -362,3 +362,121 @@ def build_recovery_operations(context):
         "recover_certificates": restore_certificates,
         "verify_bind_quarantine": verify_quarantine,
     }
+
+
+def rollback():
+    """Production rollback command."""
+
+    import os
+    import sys
+
+    if os.geteuid() != 0:
+        print(
+            "ERROR: Root privileges required",
+            file=sys.stderr,
+        )
+        return 2
+
+    if not confirm_recovery():
+        print("Rollback cancelled")
+        return 2
+
+    try:
+        result = run_production_recovery()
+    except Exception as exc:
+        print(
+            "ROLLBACK BLOCKED OR FAILED:",
+            str(exc),
+            file=sys.stderr,
+        )
+        return 1
+
+    if result not in {
+        "RECOVERY_COMPLETED",
+        "ALREADY_RECOVERED",
+    }:
+        return 1
+
+    print(result)
+    return 0
+
+
+def recover_transaction(journal):
+    """Recover a recorded transaction under the caller's lock."""
+
+    from core.production_manifest import (
+        load_recovery_state,
+        record_recovery_state,
+    )
+
+    previous = load_recovery_state(journal)
+
+    if previous == {"status": "COMPLETED"}:
+        return "ALREADY_RECOVERED"
+
+    if previous is not None:
+        raise RuntimeError(
+            "Interrupted or blocked recovery requires manual review"
+        )
+
+    context = load_recovery_context(journal)
+    operations = build_recovery_operations(context)
+
+    record_recovery_state(journal, "STARTED")
+
+    try:
+        execute_recovery_plan(
+            context["state"],
+            operations,
+        )
+
+        record_recovery_state(journal, "COMPLETED")
+
+    except BaseException:
+        current = load_recovery_state(journal)
+
+        if current == {"status": "STARTED"}:
+            record_recovery_state(journal, "BLOCKED")
+
+        raise
+
+    return "RECOVERY_COMPLETED"
+
+
+def run_production_recovery():
+    """Recover a transaction under the global production lock."""
+
+    import os
+
+    if os.geteuid() != 0:
+        raise RuntimeError("Root required")
+
+    from core.production_lock import production_transaction
+
+    raise RuntimeError("Production rollback safety hold")
+
+    with production_transaction(create=False) as journal:
+        return recover_transaction(journal)
+
+
+def confirm_recovery():
+    """Require explicit administrator authorization."""
+
+    import sys
+
+    if not sys.stdin.isatty():
+        return False
+
+    print("WARNING: Production rollback")
+    print("Managed configuration will be restored.")
+    print("Newly installed packages will be retained.")
+    print("BIND will be quarantined.")
+
+    try:
+        answer = input(
+            "Type ROLLBACK to authorize recovery: "
+        )
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+    return answer.strip() == "ROLLBACK"

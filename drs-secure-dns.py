@@ -133,15 +133,9 @@ def main(argv=None):
         return show_status()
 
 
-    for command in (
-        "install", "verify", "status", "rollback"
-    ):
-        if getattr(args, command):
-            print(
-                f"ERROR: --{command} is not implemented yet.",
-                file=sys.stderr,
-            )
-            return 3
+    if args.rollback:
+        from core.production_rollback import rollback
+        return rollback()
 
     return interactive_plan()
 
