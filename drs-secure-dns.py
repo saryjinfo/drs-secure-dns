@@ -112,9 +112,18 @@ def main(argv=None):
         help="Existing Let's Encrypt certificate lineage",
     )
 
+    parser.add_argument("--adopt-backup", help="Adopt a matching legacy AlmaLinux configuration backup")
+
     args = parser.parse_args(argv)
+    if args.adopt_backup and not args.install:
+        parser.error("--adopt-backup requires --install")
 
     if args.install:
+        from core import production_alma
+        if production_alma.supported(detect_os()):
+            return production_alma.install(args.hostname, args.lineage, args.adopt_backup)
+        if args.adopt_backup:
+            parser.error("--adopt-backup is only supported on AlmaLinux 10")
         from core.production_installer import install
         return install(args.hostname, args.lineage)
 
@@ -134,6 +143,9 @@ def main(argv=None):
 
 
     if args.rollback:
+        from core import production_alma
+        if production_alma.supported(detect_os()):
+            return production_alma.rollback()
         from core.production_rollback import rollback
         return rollback()
 
