@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.8.0-beta.4
+
+### Improvements
+
+- Add AlmaLinux 10 pilot installation support.
+- Preserve existing active BIND services during rollback.
+- Support adoption of compatible legacy deployments.
+- Preserve configuration ownership during recovery.
+- Use the native AlmaLinux CA trust store.
+- Add AlmaLinux transaction regression tests.
+
+### Verified
+
+- Debian 13.7 installation, rollback and reinstallation.
+- AlmaLinux 10.2 installation, rollback and reinstallation.
+- Repeated installation without configuration changes.
+- All six functional DNS checks passed on both platforms.
+
+### Limitations
+
+- Existing BIND packages required for verified deployments.
+- AlmaLinux requires SELinux already disabled.
+- Automatic certificate renewal remains unimplemented.
+- Comprehensive security verification remains pending.
+
 ## v0.8.0-beta.3
 
 ### Improvements

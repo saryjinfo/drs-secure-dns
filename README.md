@@ -1,6 +1,6 @@
 # DRS Secure DNS
 
-![Release](https://img.shields.io/badge/release-v0.8.0--beta.3-blue)
+![Release](https://img.shields.io/badge/release-v0.8.0--beta.4-blue)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
 ![Status](https://img.shields.io/badge/status-beta-orange)
@@ -118,3 +118,37 @@ Total: 6/6 successful checks.
 Apache License, Version 2.0.
 
 See [LICENSE](LICENSE).
+
+
+## Beta.4 platform support
+
+Verified on Debian 13.7 and AlmaLinux 10.2:
+
+| Feature | Debian | AlmaLinux |
+|---|---|---|
+| Automated installation | PASS | PASS |
+| Automated rollback | PASS | PASS |
+| Automated reinstallation | PASS | PASS |
+| Repeated installation | PASS | PASS |
+| DNS and DNSSEC | PASS | PASS |
+| DNS-over-TLS | PASS | PASS |
+| DNS-over-HTTPS | PASS | PASS |
+
+Both platforms were tested using existing BIND packages.
+
+The AlmaLinux pilot requires an existing active BIND
+service, Apache HTTPD, a valid certificate and SELinux
+already disabled. Rollback preserves the original
+active DNS service.
+
+Native platform CA trust stores are supported.
+
+### Known limitations
+
+- Automatic certificate renewal is not implemented.
+- Fresh installation without existing BIND packages
+  remains unverified.
+- AlmaLinux with active SELinux is not supported.
+- Comprehensive security verification remains pending.
+
+This is an experimental prerelease.
