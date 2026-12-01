@@ -1,6 +1,6 @@
 # DRS Secure DNS
 
-![Release](https://img.shields.io/badge/release-v0.8.0--beta.2-blue)
+![Release](https://img.shields.io/badge/release-v0.8.0--beta.3-blue)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
 ![Status](https://img.shields.io/badge/status-beta-orange)
@@ -29,7 +29,7 @@ Apache integration and controlled installation.
 | Platform | Support |
 |---|---|
 | Debian 13 | Experimental installer |
-| Debian 13.7 | DNS runtime verified |
+| Debian 13.7 | Install, rollback and reinstall verified |
 | AlmaLinux 10.2 | Previous runtime baseline |
 | Other Linux distributions | Planned |
 
@@ -41,7 +41,7 @@ The experimental installer requires:
 - Root privileges
 - Existing Apache HTTPS VirtualHost
 - Valid Let's Encrypt certificate
-- No conflicting BIND installation
+- Existing inactive BIND packages are supported
 - Available DNS listener ports
 
 From the repository directory, run:
@@ -69,11 +69,11 @@ Experimental recovery command:
 
     sudo python3 -B drs-secure-dns.py --rollback
 
-Rollback retains newly installed packages.
+Rollback retains BIND packages and restores managed configuration. Completed recovery journals are archived during reinstallation.
 
 ## Runtime Verification
 
-Verified on an existing Debian 13.7 deployment:
+Verified through automated installation, rollback and reinstallation on Debian 13.7 with existing BIND packages:
 
 | Check | Result |
 |---|---|
@@ -98,7 +98,7 @@ Total: 6/6 successful checks.
 ## Known Limitations
 
 - Fresh automated installation is not yet verified.
-- Production rollback remains unverified.
+- Rollback and reinstallation verified on Debian 13.7 with existing BIND packages.
 - Automatic certificate renewal is not implemented.
 - Existing functional BIND deployments are verified
   without reinstallation.

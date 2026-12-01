@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.8.0-beta.3
+
+### Improvements
+
+- Support existing inactive BIND installations on Debian 13.
+- Support previously masked BIND services.
+- Preserve installed system packages during rollback.
+- Archive completed recovery journals during reinstallation.
+- Protect customized BIND configuration from automatic replacement.
+- Add regression tests for repeatable installation.
+
+### Verified
+
+- Debian 13.7 automated installation.
+- Automated rollback and reinstallation.
+- All six DNS transport checks passed.
+- Regression suite: 489 tests, 477 passed, 12 skipped.
+
+### Limitations
+
+- Fresh installation without existing packages remains unverified.
+- AlmaLinux automated installation is not supported.
+- Automatic certificate renewal is not implemented.
+- Automatic repair of incomplete deployments is not supported.
+
 ## v0.7.0-alpha.1
 
 Initial public development release.
