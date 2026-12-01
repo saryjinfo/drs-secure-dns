@@ -56,7 +56,23 @@ def prepare_certificate(lineage, hostname):
         for path in observed
     }
 
-    result = validate_keypair(lineage, hostname)
+    os_release = Path("/etc/os-release").read_text()
+    platform = dict(
+        line.split("=", 1)
+        for line in os_release.splitlines()
+        if "=" in line and not line.startswith("#")
+    ).get("ID", "").strip('"')
+
+    if platform == "almalinux":
+        result = validate_keypair(
+            lineage,
+            hostname,
+            cafile=Path(
+                "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
+            ),
+        )
+    else:
+        result = validate_keypair(lineage, hostname)
 
     if result.get("status") != "VALIDATED":
         raise RuntimeError("Certificate validation blocked")
