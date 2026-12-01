@@ -35,7 +35,9 @@ def mask_bind():
     for unit in units:
         path = Path("/etc/systemd/system") / unit
 
-        if os.path.lexists(path):
+        if os.path.lexists(path) and not (
+            path.is_symlink() and os.readlink(path) == "/dev/null"
+        ):
             raise RuntimeError(
                 "Existing service override requires review"
             )
@@ -277,18 +279,19 @@ def restore_apache_modules(original, expected):
     return "APACHE_MODULES_RESTORED"
 
 
+def validate_inactive_unit(state):
+    """Accept only inactive units with known, reversible states."""
+    allowed = {("not-found", ""), ("loaded", "disabled"),
+               ("masked", "masked")}
+    if (state["ActiveState"] != "inactive" or state["MainPID"] != "0"
+            or (state["LoadState"], state["UnitFileState"]) not in allowed):
+        raise RuntimeError("Existing DNS unit requires review")
+
+
 def bind_recovery_plan(original, current):
     """Recovery plan for a fresh BIND installation."""
 
-    if original["ActiveState"] != "inactive":
-        raise RuntimeError(
-            "Pre-existing BIND service must be preserved"
-        )
-
-    if original["LoadState"] != "not-found":
-        raise RuntimeError(
-            "Pre-existing BIND unit requires review"
-        )
+    validate_inactive_unit(original)
 
     if current["ActiveState"] not in (
         "active", "inactive", "failed"

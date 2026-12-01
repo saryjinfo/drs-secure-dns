@@ -437,23 +437,25 @@ def build_installation_operations(
 
         service_state = capture_service_state()
 
-        if any(
-            service_state["services"][unit]["LoadState"] != "not-found"
-            or service_state["services"][unit]["ActiveState"] != "inactive"
-            or service_state["services"][unit]["MainPID"] != "0"
-            or service_state["services"][unit]["UnitFileState"] != ""
-            for unit in ("named.service", "named-resolvconf.service")
-        ):
-            raise RuntimeError(
-                "Existing BIND installation requires review"
-            )
-
         from core.production_manifest import validate_recovery_targets
-        from core.production_services import run
+        from core.production_services import run, validate_inactive_unit
         from pathlib import Path
         for unit in ("named.service", "named-resolvconf.service"):
-            if os.path.lexists(Path("/etc/systemd/system") / unit):
+            validate_inactive_unit(service_state["services"][unit])
+            path = Path("/etc/systemd/system") / unit
+            if os.path.lexists(path) and not (
+                path.is_symlink() and os.readlink(path) == "/dev/null"
+            ):
                 raise RuntimeError("Existing DNS override requires review")
+        # Never replace a custom pre-existing options file automatically.
+        if "bind9" in packages["before"]:
+            from hashlib import md5
+            conffiles = run("/usr/bin/dpkg-query", "-W", "-f=${Conffiles}", "bind9")
+            hashes = {parts[0]: parts[1] for line in conffiles.splitlines()
+                      if len(parts := line.split()) >= 2}
+            original = snapshot(bind_target)
+            if not original.exists or hashes.get(str(bind_target)) != md5(original.data, usedforsecurity=False).hexdigest():
+                raise RuntimeError("Custom existing BIND options require review")
         if os.path.lexists("/usr/sbin/policy-rc.d"):
             raise RuntimeError("Existing policy-rc.d preserved")
         if run("/usr/bin/dpkg", "--audit").strip():

@@ -153,6 +153,17 @@ def production_transaction(create=False):
         journal = base / "transaction"
 
         if create:
+            if os.path.lexists(journal):
+                old = journal.lstat()
+                if (not stat.S_ISDIR(old.st_mode) or old.st_uid != 0
+                        or old.st_gid != 0 or stat.S_IMODE(old.st_mode) != 0o700):
+                    raise RuntimeError("Unsafe existing transaction directory")
+                from core.production_manifest import load_recovery_state
+                from uuid import uuid4
+                if load_recovery_state(journal) != {"status": "COMPLETED"}:
+                    raise RuntimeError("Existing transaction requires recovery")
+                journal.rename(base / ("recovered-" + uuid4().hex))
+                sync_directory(base)
             journal.mkdir(mode=0o700)
             sync_directory(base)
 

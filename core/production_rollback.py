@@ -202,15 +202,8 @@ def load_recovery_context(journal):
         "named.service",
         "named-resolvconf.service",
     ):
-        if (
-            services[unit]["LoadState"] != "not-found"
-            or services[unit]["ActiveState"] != "inactive"
-            or services[unit]["MainPID"] != "0"
-            or services[unit]["UnitFileState"] != ""
-        ):
-            raise RuntimeError(
-                "Pre-existing DNS service requires manual review"
-            )
+        from core.production_services import validate_inactive_unit
+        validate_inactive_unit(services[unit])
 
     if services["apache2.service"]["ActiveState"] != "active":
         raise RuntimeError("Unexpected original Apache state")
@@ -351,6 +344,15 @@ def build_recovery_operations(context):
                 raise RuntimeError(
                     "DNS safety mask missing"
                 )
+
+        for unit in ("named.service", "named-resolvconf.service"):
+            previous = original["services"][unit]
+            if previous["UnitFileState"] == "disabled":
+                run("/usr/bin/systemctl", "unmask", unit)
+                current = capture_unit_state(unit)
+                if current != previous:
+                    raise RuntimeError("Original DNS unit state not restored")
+
 
     return {
         "inspect_bind_state": inspect_bind,
